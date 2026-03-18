@@ -5,7 +5,9 @@ import {
   TaskSettings,
   TrialBuilder,
   mountTaskApp,
+  next_trial_id,
   parsePsyflowConfig,
+  reset_trial_counter,
   type CompiledTrial,
   type Resolvable,
   type RuntimeView,
@@ -15,9 +17,8 @@ import {
 } from "psyflow-web";
 
 import configText from "./config/config.yaml?raw";
-import { SternbergController } from "./src/controller";
 import { run_trial } from "./src/run_trial";
-import { summarizeBlock, summarizeOverall } from "./src/utils";
+import { make_seeded_random, summarizeBlock, summarizeOverall } from "./src/utils";
 
 function buildWaitTrial(
   meta: { trial_id: string; condition: string; trial_index: number },
@@ -40,10 +41,8 @@ export async function run(root: HTMLElement): Promise<void> {
   const settings = TaskSettings.from_dict(parsed.task_config);
   const subInfo = new SubInfo(parsed.subform_config);
   const stimBank = new StimBank(parsed.stim_config);
-  const controller = SternbergController.from_dict(parsed.controller_config, settings as Record<string, unknown>);
 
   settings.triggers = parsed.trigger_config;
-  settings.controller = parsed.controller_config;
 
   if (settings.voice_enabled) {
     stimBank.convert_to_voice("instruction_text", {
@@ -62,9 +61,11 @@ export async function run(root: HTMLElement): Promise<void> {
     subInfo,
     stimBank,
     buildTrials: (): CompiledTrial[] => {
+      reset_trial_counter();
       const compiledTrials: CompiledTrial[] = [];
       const totalBlocks = Math.max(1, Number(settings.total_blocks ?? 1));
       const conditionWeights = settings.resolve_condition_weights();
+      const task_state = { total_score: 0 };
 
       const instructionInputs: Array<Resolvable<StimRef | StimSpec | null>> = [
         () =>
@@ -87,6 +88,9 @@ export async function run(root: HTMLElement): Promise<void> {
 
       for (let blockIndex = 0; blockIndex < totalBlocks; blockIndex += 1) {
         const blockId = `block_${blockIndex}`;
+        const blockSeeds = Array.isArray(settings.block_seed) ? settings.block_seed : [];
+        const blockSeed = Number(blockSeeds[blockIndex] ?? settings.overall_seed ?? 2025);
+        const random = make_seeded_random(blockSeed);
         const block = new BlockUnit({
           block_id: blockId,
           block_idx: blockIndex,
@@ -97,7 +101,7 @@ export async function run(root: HTMLElement): Promise<void> {
 
         block.conditions.forEach((condition, trialIndex) => {
           const trial = new TrialBuilder({
-            trial_id: controller.next_trial_id(),
+            trial_id: next_trial_id(),
             block_id: blockId,
             trial_index: trialIndex,
             condition: String(condition)
@@ -105,7 +109,8 @@ export async function run(root: HTMLElement): Promise<void> {
           run_trial(trial, String(condition), {
             settings,
             stimBank,
-            controller,
+            random,
+            task_state,
             block_id: blockId,
             block_idx: blockIndex
           });

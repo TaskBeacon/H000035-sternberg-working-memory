@@ -192,7 +192,3 @@ triggers:
 
   policy:
     strict: false
-
-controller:
-  random_seed: 35035
-

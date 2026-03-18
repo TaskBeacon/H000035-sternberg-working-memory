@@ -6,7 +6,7 @@ import {
   type TrialSnapshot
 } from "psyflow-web";
 
-import { SternbergController, parse_set_size } from "./controller";
+import { parse_set_size, sample_trial_spec } from "./utils";
 
 interface TrialOutcome {
   response_key: string;
@@ -51,15 +51,21 @@ export function run_trial(
   context: {
     settings: TaskSettings;
     stimBank: StimBank;
-    controller: SternbergController;
+    random: () => number;
+    task_state: { total_score: number };
     block_id: string;
     block_idx: number;
   }
 ): TrialBuilder {
-  const { settings, stimBank, controller, block_id, block_idx } = context;
+  const { settings, stimBank, random, task_state, block_id, block_idx } = context;
   const conditionLabel = String(condition ?? "").trim().toLowerCase();
   const setSize = parse_set_size(conditionLabel, 3);
-  const trialSpec = controller.build_trial(setSize);
+  const trialSpec = sample_trial_spec({
+    random,
+    set_size: setSize,
+    letter_pool: settings.letter_pool ?? ["B", "D", "F", "G", "H", "K", "L", "M"],
+    probe_old_prob: settings.probe_old_prob ?? 0.5
+  });
   const oldKey = normalizeKey(settings.old_key ?? "f");
   const newKey = normalizeKey(settings.new_key ?? "j");
   const responseKeys = [oldKey, newKey];
@@ -189,8 +195,15 @@ export function run_trial(
         const responseKey = normalizeKey(snapshot.units.probe_response?.response_key);
         const timedOut = responseKey !== oldKey && responseKey !== newKey;
         const isCorrect = timedOut ? null : responseKey === correctKey;
-        const scoreUpdate = controller.apply_score({ is_correct: isCorrect, timed_out: timedOut });
-        controller.record_trial({ is_correct: isCorrect, timed_out: timedOut });
+        const scoreBefore = Math.trunc(Number(task_state.total_score ?? 0));
+        let scoreDelta = Number(settings.feedback_score_incorrect ?? 0);
+        if (timedOut) {
+          scoreDelta = Number(settings.feedback_score_timeout ?? 0);
+        } else if (isCorrect === true) {
+          scoreDelta = Number(settings.feedback_score_correct ?? 1);
+        }
+        const scoreAfter = scoreBefore + Math.trunc(scoreDelta);
+        task_state.total_score = scoreAfter;
 
         let feedbackId = "feedback_incorrect";
         if (timedOut) {
@@ -204,9 +217,9 @@ export function run_trial(
           probe_timed_out: timedOut,
           probe_rt_s: snapshot.units.probe_response?.probe_rt_s as number | null,
           is_correct: isCorrect,
-          score_before: scoreUpdate.score_before,
-          score_after: scoreUpdate.score_after,
-          score_delta: scoreUpdate.score_delta,
+          score_before: scoreBefore,
+          score_after: scoreAfter,
+          score_delta: Math.trunc(scoreDelta),
           feedback_id: feedbackId
         } satisfies TrialOutcome;
       }
@@ -217,7 +230,7 @@ export function run_trial(
     const feedbackId = outcome?.feedback_id ?? "feedback_incorrect";
     return stimBank.get_and_format(feedbackId, {
       score_delta: outcome?.score_delta ?? 0,
-      score_after: outcome?.score_after ?? controller.total_score,
+      score_after: outcome?.score_after ?? task_state.total_score,
       correct_key: correctKey.toUpperCase()
     });
   });
@@ -281,4 +294,3 @@ export function run_trial(
 
   return trial;
 }
-
