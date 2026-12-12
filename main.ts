@@ -18,7 +18,7 @@ import {
 
 import configText from "./config/config.yaml?raw";
 import { run_trial } from "./src/run_trial";
-import { make_seeded_random, summarizeBlock, summarizeOverall } from "./src/utils";
+import { schedule, summarizeBlock, summarizeOverall } from "./src/utils";
 
 function buildWaitTrial(
   meta: { trial_id: string; condition: string; trial_index: number },
@@ -32,7 +32,7 @@ function buildWaitTrial(
     trial_index: meta.trial_index,
     condition: meta.condition
   });
-  trial.unit(unitLabel).addStim(...stimInputs).waitAndContinue();
+  trial.excludeFromReduced().unit(unitLabel).addStim(...stimInputs).waitAndContinue();
   return trial.build();
 }
 
@@ -90,7 +90,7 @@ export async function run(root: HTMLElement): Promise<void> {
         const blockId = `block_${blockIndex}`;
         const blockSeeds = Array.isArray(settings.block_seed) ? settings.block_seed : [];
         const blockSeed = Number(blockSeeds[blockIndex] ?? settings.overall_seed ?? 2025);
-        const random = make_seeded_random(blockSeed);
+
         const block = new BlockUnit({
           block_id: blockId,
           block_idx: blockIndex,
@@ -99,6 +99,11 @@ export async function run(root: HTMLElement): Promise<void> {
           weights: conditionWeights
         });
 
+        if (settings.old_key === settings.new_key || !Array.isArray(settings.set_sizes) ||
+            settings.set_sizes.map(n => "set" + n).join() !== settings.conditions.join()) {
+          throw new Error("Check load labels and distinct response keys");
+        }
+        const specs = schedule(block.conditions, blockSeed, settings.letter_pool, Number(settings.probe_old_prob));
         block.conditions.forEach((condition, trialIndex) => {
           const trial = new TrialBuilder({
             trial_id: next_trial_id(),
@@ -106,10 +111,13 @@ export async function run(root: HTMLElement): Promise<void> {
             trial_index: trialIndex,
             condition: String(condition)
           });
+          trial.setTrialState("subject_id", settings.subject_id);
+          trial.setTrialState("run_mode", settings.preview_mode === "demo" ? "demo" : "human");
+          trial.setTrialState("schedule_seed", blockSeed);
           run_trial(trial, String(condition), {
             settings,
             stimBank,
-            random,
+            trialSpec: specs[trialIndex],
             task_state,
             block_id: blockId,
             block_idx: blockIndex

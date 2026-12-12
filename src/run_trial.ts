@@ -6,7 +6,7 @@ import {
   type TrialSnapshot
 } from "psyflow-web";
 
-import { parse_set_size, sample_trial_spec } from "./utils";
+import type { TrialSpec } from "./utils";
 
 interface TrialOutcome {
   response_key: string;
@@ -51,21 +51,14 @@ export function run_trial(
   context: {
     settings: TaskSettings;
     stimBank: StimBank;
-    random: () => number;
+    trialSpec: TrialSpec;
     task_state: { total_score: number };
     block_id: string;
     block_idx: number;
   }
 ): TrialBuilder {
-  const { settings, stimBank, random, task_state, block_id, block_idx } = context;
+  const { settings, stimBank, trialSpec, task_state, block_id, block_idx } = context;
   const conditionLabel = String(condition ?? "").trim().toLowerCase();
-  const setSize = parse_set_size(conditionLabel, 3);
-  const trialSpec = sample_trial_spec({
-    random,
-    set_size: setSize,
-    letter_pool: settings.letter_pool ?? ["B", "D", "F", "G", "H", "K", "L", "M"],
-    probe_old_prob: settings.probe_old_prob ?? 0.5
-  });
   const oldKey = normalizeKey(settings.old_key ?? "f");
   const newKey = normalizeKey(settings.new_key ?? "j");
   const responseKeys = [oldKey, newKey];
@@ -99,7 +92,7 @@ export function run_trial(
     stim_id: "memory_set_text"
   });
   memorySet
-    .show({ duration: memorySetDuration })
+    .show({ duration: memorySetDuration, onset_trigger: resolveMemorySetTrigger(triggerMap, trialSpec.set_size) })
     .set_state({
       memory_set_trigger: () => resolveMemorySetTrigger(triggerMap, trialSpec.set_size)
     })
@@ -121,7 +114,7 @@ export function run_trial(
     },
     stim_id: "fixation"
   });
-  retention.show({ duration: retentionDuration }).to_dict();
+  retention.show({ duration: retentionDuration, onset_trigger: Number(triggerMap.retention_onset) }).to_dict();
 
   const probeResponse = trial
     .unit("probe_response")
@@ -156,6 +149,7 @@ export function run_trial(
     .captureResponse({
       keys: responseKeys,
       duration: probeDuration,
+      onset_trigger: Number(triggerMap.probe_onset),
       correct_keys: [correctKey],
       response_trigger: {
         [oldKey]: Number(triggerMap.probe_old_response ?? 41),
@@ -166,8 +160,8 @@ export function run_trial(
     .set_state({
       response_key: (snapshot: TrialSnapshot) => normalizeKey(snapshot.units.probe_response?.response),
       probe_rt_s: (snapshot: TrialSnapshot) => {
-        const rt = Number(snapshot.units.probe_response?.rt);
-        return Number.isFinite(rt) ? rt : null;
+        const rt = snapshot.units.probe_response?.rt;
+        return typeof rt === "number" && Number.isFinite(rt) ? rt : null;
       }
     })
     .to_dict();
@@ -203,7 +197,7 @@ export function run_trial(
           scoreDelta = Number(settings.feedback_score_correct ?? 1);
         }
         const scoreAfter = scoreBefore + Math.trunc(scoreDelta);
-        task_state.total_score = scoreAfter;
+
 
         let feedbackId = "feedback_incorrect";
         if (timedOut) {
@@ -215,7 +209,7 @@ export function run_trial(
         return {
           response_key: timedOut ? "" : responseKey,
           probe_timed_out: timedOut,
-          probe_rt_s: snapshot.units.probe_response?.probe_rt_s as number | null,
+          probe_rt_s: timedOut ? null : snapshot.units.probe_response?.probe_rt_s as number | null,
           is_correct: isCorrect,
           score_before: scoreBefore,
           score_after: scoreAfter,
@@ -249,7 +243,10 @@ export function run_trial(
     },
     stim_id: "feedback"
   });
-  feedback.show({ duration: feedbackDuration }).to_dict();
+  feedback.show({
+    duration: feedbackDuration,
+    onset_trigger: (snapshot: TrialSnapshot) => Number(triggerMap[getOutcome(snapshot)!.feedback_id + "_onset"])
+  }).to_dict();
 
   const iti = trial.unit("iti").addStim(stimBank.get("fixation"));
   set_trial_context(iti, {
@@ -265,13 +262,14 @@ export function run_trial(
     },
     stim_id: "fixation"
   });
-  iti.show({ duration: itiDuration }).to_dict();
+  iti.show({ duration: itiDuration, onset_trigger: Number(triggerMap.iti_onset) }).to_dict();
 
   trial.finalize((snapshot, _runtime, helpers) => {
     const outcome = getOutcome(snapshot);
     if (!outcome) {
       return;
     }
+    task_state.total_score = outcome.score_after;
     helpers.setTrialState("condition", conditionLabel);
     helpers.setTrialState("block_idx", block_idx);
     helpers.setTrialState("set_size", trialSpec.set_size);

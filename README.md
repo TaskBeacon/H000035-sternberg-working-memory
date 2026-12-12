@@ -18,15 +18,10 @@ The web implementation now follows the same architecture as the local psyflow ta
 
 ## Run
 
-From `e:\xhmhc\TaskBeacon\psyflow-web`:
+Start the adjacent psyflow-web runner and select `H000035-sternberg-working-memory`. Use Space for the instruction, break and final pages. The reduced export excludes these pages and includes 60 decision rows. Demo rows have `run_mode=demo`.
 
-```powershell
-npm install
-npm run dev
-```
+## Reproduction and scoring
 
-Open:
+Each block contains ten trials at each load of 3, 5 and 7 letters. The default seed 35035 produces block seeds 69209 and 59813. A separate PythonRandom stream shuffles the pool for each trial, draws the probe class and selects a letter. The old probability of 0.5 gives 28 old and 32 new probes in the default session. The Vitest fixtures compare all 60 ordered sets and probes with the desktop fixtures.
 
-```text
-http://127.0.0.1:4173/?task=H000035-sternberg-working-memory
-```
+Press F for a member or J for a nonmember. Correct answers earn one point. Errors and omissions earn zero. A timeout leaves RT and correctness null. Accuracy excludes omitted responses and displays a dash if there are no answers. Report omission rate separately. The cumulative score continues across blocks.
